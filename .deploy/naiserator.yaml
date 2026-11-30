@@ -66,8 +66,6 @@ spec:
       claims:
         extra:
           - "azp_name"
-  envFrom:
-    - secret: fpcache
   accessPolicy:
     inbound:
       rules:

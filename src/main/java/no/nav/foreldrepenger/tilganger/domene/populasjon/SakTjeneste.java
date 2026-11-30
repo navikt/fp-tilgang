@@ -5,7 +5,6 @@ import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -44,8 +43,10 @@ public class SakTjeneste {
             var før = System.currentTimeMillis();
             var sakFullInfo = fpsakPipKlient.personerForSak(saksnummer);
             identer = new HashSet<>(sakFullInfo.map(SakMedPersonerDto::identer).orElseGet(Set::of));
-            sakCache.storeIdenter(saksnummer, identer);
-            sakFullInfo.map(SakMedPersonerDto::saksident).ifPresent(si -> sakCache.storeSaksident(saksnummer, si));
+            if (sakFullInfo.filter(SakTjeneste::skalCacheSak).isPresent()) {
+                sakCache.storeIdenter(saksnummer, identer);
+                sakFullInfo.map(SakMedPersonerDto::saksident).ifPresent(si -> sakCache.storeSaksident(saksnummer, si));
+            }
             LOG.info("[{} ms] Hent sakIdenter.", System.currentTimeMillis() - før);
         }
         return identer;
@@ -74,15 +75,35 @@ public class SakTjeneste {
     }
 
     public Set<String> prefetchSaker(Collection<String> saksnummer) {
-        var manglende = saksnummer.stream().filter(s -> sakCache.readIdenter(s).isEmpty()).collect(Collectors.toSet());
+        var resultat = new HashSet<String>();
+        var manglende = new HashSet<String>();
+        for (var sak : saksnummer) {
+            var cachede = sakCache.readIdenter(sak);
+            if (cachede.isEmpty()) {
+                manglende.add(sak);
+            } else {
+                resultat.addAll(cachede);
+            }
+        }
         if (!manglende.isEmpty()) {
             var før = System.currentTimeMillis();
             var hentet = fpsakPipKlient.personerForSaker(manglende);
-            hentet.forEach(s -> sakCache.storeIdenter(s.saksnummer(), s.identer()));
-            hentet.forEach(s -> Optional.ofNullable(s.saksident()).ifPresent(si -> sakCache.storeSaksident(s.saksnummer(), si)));
+            for (var sak : hentet) {
+                if (sak.identer() != null) {
+                    resultat.addAll(sak.identer());
+                }
+                if (skalCacheSak(sak)) {
+                    sakCache.storeIdenter(sak.saksnummer(), sak.identer());
+                    Optional.ofNullable(sak.saksident()).ifPresent(si -> sakCache.storeSaksident(sak.saksnummer(), si));
+                }
+            }
             LOG.info("[{} ms] Hent prefetch saker manglet {} hentet {}.", System.currentTimeMillis() - før, manglende.size(), hentet.size());
         }
-        return saksnummer.stream().map(sakCache::readIdenter).flatMap(Collection::stream).collect(Collectors.toSet());
+        return resultat;
+    }
+
+    private static boolean skalCacheSak(SakMedPersonerDto sak) {
+        return sak.registerdataStatus() == SakMedPersonerDto.RegisterdataStatus.REGISTERDATA_INNHENTET;
     }
 
     public void invaliderSak(String saksnummer) {
