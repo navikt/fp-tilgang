@@ -1,6 +1,8 @@
 package no.nav.foreldrepenger.tilganger.domene.populasjon;
 
+import java.time.Duration;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -12,9 +14,9 @@ import jakarta.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import no.nav.foreldrepenger.tilganger.domene.cache.SakCache;
 import no.nav.foreldrepenger.tilganger.integrasjoner.pip.FpsakPipKlient;
 import no.nav.foreldrepenger.tilganger.integrasjoner.pip.SakMedPersonerDto;
+import no.nav.vedtak.util.LRUCache;
 
 /**
  * Brukes av applikasjoner som skal gjøre tilgangskontroll for internbruker eller eksternbruker
@@ -24,7 +26,14 @@ public class SakTjeneste {
 
     private static final Logger LOG = LoggerFactory.getLogger(SakTjeneste.class);
 
-    private SakCache sakCache;
+    private static final int SAK_CACHE_SIZE = 10_000;
+    private static final long SAK_CACHE_DURATION_MS = Duration.ofHours(1).toMillis();
+    private static final int BEHANDLING_CACHE_SIZE = 10_000;
+    private static final long BEHANDLING_CACHE_DURATION_MS = Duration.ofDays(30).toMillis();
+
+    private LRUCache<String, Set<String>> saksnummerTilIdenter;
+    private LRUCache<String, String> saksnummerTilSaksident;
+    private LRUCache<UUID, String> behandlingTilSaksnummer;
     private FpsakPipKlient fpsakPipKlient;
 
     SakTjeneste() {
@@ -32,43 +41,43 @@ public class SakTjeneste {
     }
 
     @Inject
-    public SakTjeneste(SakCache sakCache, FpsakPipKlient fpsakPipKlient) {
-        this.sakCache = sakCache;
+    public SakTjeneste(FpsakPipKlient fpsakPipKlient) {
         this.fpsakPipKlient = fpsakPipKlient;
+        this.saksnummerTilIdenter = new LRUCache<>(SAK_CACHE_SIZE, SAK_CACHE_DURATION_MS);
+        this.saksnummerTilSaksident = new LRUCache<>(SAK_CACHE_SIZE, SAK_CACHE_DURATION_MS);
+        this.behandlingTilSaksnummer = new LRUCache<>(BEHANDLING_CACHE_SIZE, BEHANDLING_CACHE_DURATION_MS);
     }
 
     public Collection<String> identerForSak(String saksnummer) {
-        var identer = sakCache.readIdenter(saksnummer);
-        if (identer.isEmpty()) {
-            var før = System.currentTimeMillis();
-            var sakFullInfo = fpsakPipKlient.personerForSak(saksnummer);
-            identer = new HashSet<>(sakFullInfo.map(SakMedPersonerDto::identer).orElseGet(Set::of));
-            if (sakFullInfo.filter(SakTjeneste::skalCacheSak).isPresent()) {
-                sakCache.storeIdenter(saksnummer, identer);
-                sakFullInfo.map(SakMedPersonerDto::saksident).ifPresent(si -> sakCache.storeSaksident(saksnummer, si));
-            }
-            LOG.info("[{} ms] Hent sakIdenter.", System.currentTimeMillis() - før);
+        var cachede = cachedeIdenter(saksnummer);
+        if (cachede.isPresent()) {
+            return cachede.get();
         }
+        var før = System.currentTimeMillis();
+        var sakFullInfo = fpsakPipKlient.personerForSak(saksnummer);
+        Set<String> identer = new HashSet<>(sakFullInfo.map(SakMedPersonerDto::identer).orElseGet(Set::of));
+        sakFullInfo.filter(SakTjeneste::skalCacheSak).ifPresent(sak -> cacheSak(saksnummer, sak));
+        LOG.info("[{} ms] Hent sakIdenter.", System.currentTimeMillis() - før);
         return identer;
     }
 
     public Optional<String> saksidentForSak(String saksnummer) {
-        var saksident = Optional.ofNullable(sakCache.readSaksident(saksnummer));
+        var saksident = Optional.ofNullable(saksnummerTilSaksident.get(saksnummer));
         if (saksident.isEmpty()) {
             var før = System.currentTimeMillis();
             saksident = fpsakPipKlient.sakIdentForSak(saksnummer);
-            saksident.ifPresent(si -> sakCache.storeSaksident(saksnummer, si));
+            saksident.ifPresent(si -> saksnummerTilSaksident.put(saksnummer, si));
             LOG.info("[{} ms] Hent saksident.", System.currentTimeMillis() - før);
         }
         return saksident;
     }
 
     public Optional<String> saksnummerForBehandling(UUID behandling) {
-        var saksnummer = Optional.ofNullable(sakCache.readBehandlingSaksnummer(behandling));
+        var saksnummer = Optional.ofNullable(behandlingTilSaksnummer.get(behandling));
         if (saksnummer.isEmpty()) {
             var før = System.currentTimeMillis();
             saksnummer = fpsakPipKlient.saksnummerForBehandling(behandling);
-            saksnummer.ifPresent(si -> sakCache.storeBehandlingSaksnummer(behandling, si));
+            saksnummer.ifPresent(s -> behandlingTilSaksnummer.put(behandling, s));
             LOG.info("[{} ms] Hent saksnummer.", System.currentTimeMillis() - før);
         }
         return saksnummer;
@@ -78,23 +87,15 @@ public class SakTjeneste {
         var resultat = new HashSet<String>();
         var manglende = new HashSet<String>();
         for (var sak : saksnummer) {
-            var cachede = sakCache.readIdenter(sak);
-            if (cachede.isEmpty()) {
-                manglende.add(sak);
-            } else {
-                resultat.addAll(cachede);
-            }
+            cachedeIdenter(sak).ifPresentOrElse(resultat::addAll, () -> manglende.add(sak));
         }
         if (!manglende.isEmpty()) {
             var før = System.currentTimeMillis();
             var hentet = fpsakPipKlient.personerForSaker(manglende);
             for (var sak : hentet) {
-                if (sak.identer() != null) {
-                    resultat.addAll(sak.identer());
-                }
+                Optional.ofNullable(sak.identer()).ifPresent(resultat::addAll);
                 if (skalCacheSak(sak)) {
-                    sakCache.storeIdenter(sak.saksnummer(), sak.identer());
-                    Optional.ofNullable(sak.saksident()).ifPresent(si -> sakCache.storeSaksident(sak.saksnummer(), si));
+                    cacheSak(sak.saksnummer(), sak);
                 }
             }
             LOG.info("[{} ms] Hent prefetch saker manglet {} hentet {}.", System.currentTimeMillis() - før, manglende.size(), hentet.size());
@@ -102,12 +103,24 @@ public class SakTjeneste {
         return resultat;
     }
 
-    private static boolean skalCacheSak(SakMedPersonerDto sak) {
-        return sak.registerdataStatus() == SakMedPersonerDto.RegisterdataStatus.REGISTERDATA_INNHENTET;
-    }
-
     public void invaliderSak(String saksnummer) {
         LOG.info("Invalider sak {}", saksnummer);
-        sakCache.removeIdenter(saksnummer);
+        saksnummerTilIdenter.remove(saksnummer);
+    }
+
+    // Tomt sett regnes som ikke cachet, slik at saken hentes på nytt fra fp-sak
+    private Optional<Set<String>> cachedeIdenter(String saksnummer) {
+        return Optional.ofNullable(saksnummerTilIdenter.get(saksnummer)).filter(identer -> !identer.isEmpty());
+    }
+
+    private void cacheSak(String saksnummer, SakMedPersonerDto sak) {
+        Optional.ofNullable(sak.identer())
+            .filter(identer -> !identer.isEmpty())
+            .ifPresent(identer -> saksnummerTilIdenter.put(saksnummer, Collections.unmodifiableSet(new HashSet<>(identer))));
+        Optional.ofNullable(sak.saksident()).ifPresent(si -> saksnummerTilSaksident.put(saksnummer, si));
+    }
+
+    private static boolean skalCacheSak(SakMedPersonerDto sak) {
+        return sak.registerdataStatus() == SakMedPersonerDto.RegisterdataStatus.REGISTERDATA_INNHENTET;
     }
 }

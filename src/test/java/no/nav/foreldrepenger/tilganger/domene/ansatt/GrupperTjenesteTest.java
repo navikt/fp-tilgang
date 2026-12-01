@@ -1,6 +1,5 @@
 package no.nav.foreldrepenger.tilganger.domene.ansatt;
 
-import no.nav.foreldrepenger.tilganger.domene.cache.GrupperCache;
 import no.nav.foreldrepenger.tilganger.integrasjoner.azure.AzureGraph;
 import no.nav.foreldrepenger.tilganger.integrasjoner.azure.Group;
 import no.nav.vedtak.sikkerhet.kontekst.AnsattGruppe;
@@ -30,44 +29,70 @@ class GrupperTjenesteTest {
 
     @Mock
     private AzureGraph azureGraph;
-    @Mock
-    private GrupperCache grupperCache;
 
     private GrupperTjeneste grupperTjeneste;
 
     @BeforeEach
     void setUp() {
-        var gruppeGroups = ALLE_ANSATTGRUPPE_OIDS.stream().map(Group::new).collect(Collectors.toSet());
-        Mockito.when(azureGraph.hentGrupper(ArgumentMatchers.any(), ArgumentMatchers.any())).thenReturn(gruppeGroups);
-        grupperTjeneste = new GrupperTjeneste(grupperCache, azureGraph);
+        grupperTjeneste = new GrupperTjeneste(azureGraph);
     }
 
     @Test
     void testGrupperForAnsatt() {
+        mockAlleGrupper();
         var alle = new HashSet<>(Arrays.stream(AnsattGruppe.values()).toList());
         assertThat(grupperTjeneste.alleGrupperForAnsatt(ANSATT)).containsExactlyInAnyOrderElementsOf(alle);
     }
 
     @Test
     void testAlleGrupper() {
+        mockAlleGrupper();
         var alle = new HashSet<>(Arrays.stream(AnsattGruppe.values()).toList());
         assertThat(grupperTjeneste.filtrertGrupperforAnsatt(ANSATT, alle)).containsExactlyInAnyOrderElementsOf(alle);
     }
 
     @Test
     void testNoenGrupper() {
+        mockAlleGrupper();
         var oppgitt = Set.of(AnsattGruppe.SAKSBEHANDLER, AnsattGruppe.OVERSTYRER);
         assertThat(grupperTjeneste.filtrertGrupperforAnsatt(ANSATT, oppgitt)).containsExactlyInAnyOrderElementsOf(oppgitt);
     }
 
     @Test
     void testHistoriskGrupper() {
+        mockAlleGrupper();
         var oppgitt = Set.of(AnsattGruppe.HISTORISK);
         assertThat(grupperTjeneste.filtrertGrupperforAnsatt(ANSATT, oppgitt)).containsExactlyInAnyOrderElementsOf(oppgitt);
     }
 
     @Test
     void testTomListeUtenGrupper() {
+        mockAlleGrupper();
         assertThat(grupperTjeneste.filtrertGrupperforAnsatt(ANSATT, Set.of())).isEmpty();
+    }
+
+    @Test
+    void brukerCacheForAndreOppslagAvSammeAnsatt() {
+        mockAlleGrupper();
+
+        grupperTjeneste.alleGrupperForAnsatt(ANSATT);
+        grupperTjeneste.alleGrupperForAnsatt(ANSATT);
+
+        Mockito.verify(azureGraph, Mockito.times(1)).hentGrupper(ArgumentMatchers.eq(ANSATT), ArgumentMatchers.any());
+    }
+
+    @Test
+    void slarOppPaNyttNarAnsattIkkeHarGrupper() {
+        Mockito.when(azureGraph.hentGrupper(ArgumentMatchers.eq(ANSATT), ArgumentMatchers.any())).thenReturn(Set.of());
+
+        grupperTjeneste.alleGrupperForAnsatt(ANSATT);
+        grupperTjeneste.alleGrupperForAnsatt(ANSATT);
+
+        Mockito.verify(azureGraph, Mockito.times(2)).hentGrupper(ArgumentMatchers.eq(ANSATT), ArgumentMatchers.any());
+    }
+
+    private void mockAlleGrupper() {
+        var gruppeGroups = ALLE_ANSATTGRUPPE_OIDS.stream().map(Group::new).collect(Collectors.toSet());
+        Mockito.when(azureGraph.hentGrupper(ArgumentMatchers.any(), ArgumentMatchers.any())).thenReturn(gruppeGroups);
     }
 }

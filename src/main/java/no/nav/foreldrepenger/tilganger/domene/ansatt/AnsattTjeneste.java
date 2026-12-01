@@ -1,5 +1,6 @@
 package no.nav.foreldrepenger.tilganger.domene.ansatt;
 
+import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -10,27 +11,29 @@ import jakarta.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import no.nav.foreldrepenger.tilganger.domene.cache.AnsattCache;
 import no.nav.foreldrepenger.tilganger.integrasjoner.azure.AzureGraph;
 import no.nav.foreldrepenger.tilganger.integrasjoner.azure.User;
 import no.nav.vedtak.sikkerhet.kontekst.KontekstHolder;
 import no.nav.vedtak.sikkerhet.kontekst.RequestKontekst;
+import no.nav.vedtak.util.LRUCache;
 
 @ApplicationScoped
 public class AnsattTjeneste {
     private static final Logger LOG = LoggerFactory.getLogger(AnsattTjeneste.class);
+    private static final int ANSATT_CACHE_SIZE = 5000;
+    private static final long ANSATT_CACHE_DURATION_MS = Duration.ofDays(3).toMillis();
 
     private AzureGraph azureGraph;
-    private AnsattCache ansattCache;
+    private LRUCache<String, Ansatt> identEllerOidTilAnsatt;
 
     AnsattTjeneste() {
         // CDI proxy
     }
 
     @Inject
-    public AnsattTjeneste(AnsattCache ansattCache, AzureGraph azureGraph) {
-        this.ansattCache = ansattCache;
+    public AnsattTjeneste(AzureGraph azureGraph) {
         this.azureGraph = azureGraph;
+        this.identEllerOidTilAnsatt = new LRUCache<>(ANSATT_CACHE_SIZE, ANSATT_CACHE_DURATION_MS);
     }
 
     public Optional<Ansatt> finnAnsatt(String ident) {
@@ -63,7 +66,7 @@ public class AnsattTjeneste {
     }
 
     private Optional<Ansatt> hentAnsatt(String identifikator, Supplier<Optional<User>> ansattSupplier) {
-        var ansatt = ansattCache.read(identifikator);
+        var ansatt = Optional.ofNullable(identEllerOidTilAnsatt.get(identifikator));
         if (ansatt.isEmpty()) {
             var før = System.currentTimeMillis();
             LOG.debug("Finner ikke ansatt eller grupper i cache {}", identifikator);
@@ -72,10 +75,10 @@ public class AnsattTjeneste {
             if (ansatt.isPresent()) {
                 var navIdent = ansatt.get().ident();
                 LOG.debug("Lagrer i cache {}", identifikator);
-                ansattCache.store(navIdent, ansatt.get());
+                identEllerOidTilAnsatt.put(navIdent, ansatt.get());
                 var uid = ansatt.get().uid();
                 LOG.debug("Lagrer i cache {}", uid);
-                ansattCache.store(uid.toString(), ansatt.get());
+                identEllerOidTilAnsatt.put(uid.toString(), ansatt.get());
             }
             LOG.info("[{} ms] Hent ansatt.", System.currentTimeMillis() - før);
         } else {
@@ -91,10 +94,10 @@ public class AnsattTjeneste {
         if (ansatt.isPresent()) {
             var navIdent = ansatt.get().ident();
             LOG.debug("Lagrer i cache {}", identifikator);
-            ansattCache.store(navIdent, ansatt.get());
+            identEllerOidTilAnsatt.put(navIdent, ansatt.get());
             var uid = ansatt.get().uid();
             LOG.debug("Lagrer i cache {}", uid);
-            ansattCache.store(uid.toString(), ansatt.get());
+            identEllerOidTilAnsatt.put(uid.toString(), ansatt.get());
         }
         LOG.info("[{} ms] Hent ansatt.", System.currentTimeMillis() - før);
         return ansatt;
