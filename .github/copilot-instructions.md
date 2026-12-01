@@ -15,7 +15,7 @@ Centralized access-control service for Team Foreldrepenger backends.
 | Consumers    | All Team Foreldrepenger backends and services requiring access control                 |
 | Tech stack   | Standard fp Java backend                                                               |
 | Integrations | Azure/Entra, PDL-PIP-API, Skjermet person                                              |
-| Data         | No application database; Redis-backed caching                                          |
+| Data         | No application database; local in-memory caching (`LRUCache`) per pod                  |
 
 The core purpose is access control (an Xacml PIP). The app also provide information services used by `fp-los`, `fp-sak`, and `fp-mottak`
 
