@@ -26,10 +26,11 @@ public class SakTjeneste {
 
     private static final Logger LOG = LoggerFactory.getLogger(SakTjeneste.class);
 
-    private static final int SAK_CACHE_SIZE = 10_000;
-    private static final long SAK_CACHE_DURATION_MS = Duration.ofHours(1).toMillis();
-    private static final int BEHANDLING_CACHE_SIZE = 10_000;
-    private static final long BEHANDLING_CACHE_DURATION_MS = Duration.ofDays(30).toMillis();
+    private static final int CACHE_SIZE = 10_000;
+    // Personene på saken kan endre seg, f.eks. ved fødsel
+    private static final long IDENTER_CACHE_DURATION_MS = Duration.ofHours(1).toMillis();
+    // Stabile koblinger: eier av saken og behandlingens sak endres ikke
+    private static final long STABIL_CACHE_DURATION_MS = Duration.ofDays(30).toMillis();
 
     private LRUCache<String, Set<String>> saksnummerTilIdenter;
     private LRUCache<String, String> saksnummerTilSaksident;
@@ -43,9 +44,9 @@ public class SakTjeneste {
     @Inject
     public SakTjeneste(FpsakPipKlient fpsakPipKlient) {
         this.fpsakPipKlient = fpsakPipKlient;
-        this.saksnummerTilIdenter = new LRUCache<>(SAK_CACHE_SIZE, SAK_CACHE_DURATION_MS);
-        this.saksnummerTilSaksident = new LRUCache<>(SAK_CACHE_SIZE, SAK_CACHE_DURATION_MS);
-        this.behandlingTilSaksnummer = new LRUCache<>(BEHANDLING_CACHE_SIZE, BEHANDLING_CACHE_DURATION_MS);
+        this.saksnummerTilIdenter = new LRUCache<>(CACHE_SIZE, IDENTER_CACHE_DURATION_MS);
+        this.saksnummerTilSaksident = new LRUCache<>(CACHE_SIZE, STABIL_CACHE_DURATION_MS);
+        this.behandlingTilSaksnummer = new LRUCache<>(CACHE_SIZE, STABIL_CACHE_DURATION_MS);
     }
 
     public Collection<String> identerForSak(String saksnummer) {
