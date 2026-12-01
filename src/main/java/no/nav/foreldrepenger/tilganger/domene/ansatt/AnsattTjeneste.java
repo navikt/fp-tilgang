@@ -20,8 +20,8 @@ import no.nav.vedtak.util.LRUCache;
 @ApplicationScoped
 public class AnsattTjeneste {
     private static final Logger LOG = LoggerFactory.getLogger(AnsattTjeneste.class);
-    private static final int ANSATT_CACHE_SIZE = 5000;
-    private static final long ANSATT_CACHE_DURATION_MS = Duration.ofDays(3).toMillis();
+    private static final int ANSATT_CACHE_SIZE = 10_000; // To oppføringer per ansatt: ident og oid
+    private static final long ANSATT_CACHE_DURATION_MS = Duration.ofDays(30).toMillis(); // Navn og enhet brukes bare til visning
 
     private AzureGraph azureGraph;
     private LRUCache<String, Ansatt> identEllerOidTilAnsatt;
