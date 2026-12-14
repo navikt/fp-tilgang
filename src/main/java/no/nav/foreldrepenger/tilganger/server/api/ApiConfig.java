@@ -1,13 +1,9 @@
 package no.nav.foreldrepenger.tilganger.server.api;
 
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Set;
 
 import jakarta.ws.rs.ApplicationPath;
 import jakarta.ws.rs.core.Application;
-
-import org.glassfish.jersey.server.ServerProperties;
 
 import no.nav.foreldrepenger.tilganger.tjenester.ansatt.AnsattInfoRestTjeneste;
 import no.nav.foreldrepenger.tilganger.tjenester.populasjon.PopulasjonRestTjeneste;
@@ -29,15 +25,6 @@ public class ApiConfig extends Application {
             AnsattInfoRestTjeneste.class,
             PopulasjonRestTjeneste.class,
             RutingRestTjeneste.class);
-    }
-
-    @Override
-    public Map<String, Object> getProperties() {
-        Map<String, Object> properties = new HashMap<>();
-        // Ref Jersey doc
-        properties.put(ServerProperties.BV_SEND_ERROR_IN_RESPONSE, true);
-        properties.put(ServerProperties.PROCESSING_RESPONSE_ERRORS_ENABLED, true);
-        return properties;
     }
 
 }
